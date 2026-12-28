@@ -1,0 +1,46 @@
+# Runs the project's own test jobs, except macOS, on the prebuilds that its CI built from the branch.
+name: probe-tests
+on:
+  push:
+    branches: [probe-tests]
+permissions:
+  contents: read
+  actions: read
+env:
+  FIX: f62c1d6d1f6ba733cc0ca9822c2b80be33217334
+  RUN: 52362065897
+jobs:
+  test:
+    name: Test ${{ matrix.name }} (Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {shell: bash}}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-x64, os: ubuntu-latest, node: 22}
+          - {name: linux-x64, os: ubuntu-latest, node: 24}
+          - {name: linux-x64, os: ubuntu-latest, node: 26}
+          - {name: linux-arm64, os: ubuntu-24.04-arm, node: 22}
+          - {name: linux-x64-musl, os: ubuntu-latest, node: 22, alpine: true}
+          - {name: linux-arm64-musl, os: ubuntu-24.04-arm, node: 22, alpine: true}
+          - {name: windows-x64, os: windows-latest, node: 22}
+    env:
+      NODE_VERSION: ${{ matrix.node }}
+      LOG_LEVEL: info
+      PACT_DO_NOT_TRACK: true
+    steps:
+      - uses: actions/checkout@v5
+        with: {ref: "${{ env.FIX }}"}
+      - uses: actions/download-artifact@v5
+        with: {run-id: "${{ env.RUN }}", github-token: "${{ github.token }}"}
+      - if: ${{ !matrix.alpine }}
+        uses: actions/setup-node@v5
+        with: {node-version: "${{ matrix.node }}"}
+      - if: ${{ !matrix.alpine }}
+        run: ./script/ci/unpack-and-test.sh
+      - if: matrix.alpine
+        run: |
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then packages="protoc protobuf-dev"; else packages="gcompat"; fi
+          docker run --rm -v "$PWD:/home" -w /home -e NODE_VERSION "node:$NODE_VERSION-alpine" \
+            sh -c "apk add jq gettext-envsubst bash curl file $packages && script/ci/unpack-and-test.sh"
